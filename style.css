@@ -57,11 +57,11 @@ body {
   border-radius: 50%;
 }
 
-#too-long {
+.warning {
   color: #ff8b94;
 }
 
-#view-only {
+#read-only {
   padding: 2px 8px;
   border: 1px solid var(--accent);
   border-radius: 4px;
@@ -165,17 +165,73 @@ dialog .actions {
   justify-content: flex-end;
 }
 
-.address {
+.link-row {
   display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 6px;
-  color: var(--muted);
+  gap: 8px;
 }
 
-.address input {
+.link-row input {
   flex: 1;
   min-width: 0;
+}
+
+.switch-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 16px;
+  cursor: pointer;
+}
+
+.switch-row small {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+[role="switch"] {
+  flex: none;
+  position: relative;
+  width: 36px;
+  height: 20px;
+  margin: 1px 0 0;
+  border: 1px solid var(--muted);
+  border-radius: 10px;
+  appearance: none;
+  background: var(--editor);
+  cursor: pointer;
+}
+
+[role="switch"]::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform 120ms;
+}
+
+[role="switch"]:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+[role="switch"]:checked::before {
+  background: var(--bar);
+  transform: translateX(16px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [role="switch"]::before {
+    transition: none;
+  }
+}
+
+.link-row input,
+.pin {
   min-height: 36px;
   padding: 5px 10px;
   border: 1px solid var(--muted);
@@ -185,12 +241,12 @@ dialog .actions {
   font: inherit;
 }
 
-#custom-link-result {
+.result {
   min-height: 1.4em;
   overflow-wrap: anywhere;
 }
 
-#problem {
+.message {
   margin: auto;
   padding: 24px;
   text-align: center;
@@ -208,4 +264,122 @@ dialog .actions {
 .cm-editor .cm-placeholder {
   max-width: calc(100vw - 60px);
   white-space: normal;
+}
+
+.pin {
+  width: 6em;
+  letter-spacing: 0.2em;
+}
+
+dialog .pin {
+  display: block;
+  margin-top: 6px;
+}
+
+#locked .actions {
+  justify-content: center;
+  margin: 10px 0;
+}
+
+.icon {
+  display: block;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#tooltip {
+  position: fixed;
+  z-index: 10;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: #15181c;
+  font-size: 12px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+/* CodeMirror sets its own display with !important. */
+#editor.reading .cm-editor {
+  display: none !important;
+}
+
+#reader {
+  height: 100%;
+  overflow: auto;
+  padding: 24px max(16px, calc(50% - 380px)) 64px;
+  font-size: 16px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+#reader > :first-child {
+  margin-top: 0;
+}
+
+#reader :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.6em 0 0.5em;
+  line-height: 1.25;
+}
+
+#reader a {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #61afef;
+  text-decoration: underline;
+}
+
+#reader img {
+  max-width: 100%;
+}
+
+#reader :is(code, pre) {
+  border-radius: 4px;
+  background: var(--bar);
+  font-family: ui-monospace, monospace;
+  font-size: 14px;
+}
+
+#reader code {
+  padding: 2px 5px;
+}
+
+#reader pre {
+  overflow-x: auto;
+  padding: 12px 14px;
+  overflow-wrap: normal;
+}
+
+#reader pre code {
+  padding: 0;
+}
+
+#reader blockquote {
+  margin: 1em 0;
+  padding-left: 14px;
+  border-left: 3px solid var(--line);
+  color: var(--muted);
+}
+
+#reader table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+#reader :is(th, td) {
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  text-align: left;
+}
+
+#reader hr {
+  border: 0;
+  border-top: 1px solid var(--line);
 }

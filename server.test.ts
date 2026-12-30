@@ -31,11 +31,33 @@ async function restart() {
 
 const roomStatus = async (id: string) => (await fetch(`http://${origin()}/api/rooms/${id}`)).status
 
+const putPin = (action: "pin" | "unlock", link: string, pin: string, headers = {}) =>
+  fetch(`http://${origin()}/api/rooms/${link}/${action}`, { method: "PUT", headers: { "x-pin": pin, ...headers } })
+
+const putReadOnly = (link: string, readOnly: boolean, ownerToken = "") =>
+  fetch(`http://${origin()}/api/rooms/${link}/read-only`, {
+    method: "PUT",
+    headers: { "x-read-only": String(readOnly), "x-owner-token": ownerToken },
+  })
+
+/** A page that only its owner can edit. */
+async function newReadOnlyRoom() {
+  const room = await newRoom()
+  const { ownerToken } = await (await openPage(room.editId)).json()
+  await putReadOnly(room.editId, true, ownerToken)
+  return { ...room, ownerToken }
+}
+
+/** A page made private with the PIN 1234. */
+async function newPrivateRoom() {
+  const room = await newRoom()
+  const { ownerToken } = await (await openPage(room.editId)).json()
+  const { pass } = await (await putPin("pin", room.editId, "1234", { "x-owner-token": ownerToken })).json()
+  return { ...room, ownerToken, pass }
+}
+
 const openPage = (name: string, headers = {}) =>
   fetch(`http://${origin()}/api/rooms/${name}`, { method: "POST", headers })
-
-const setCustomLink = async (editId: string, name: string) =>
-  (await fetch(`http://${origin()}/api/rooms/${editId}/custom-link/${name}`, { method: "PUT" })).status
 
 function setLastUsed(viewId: string, daysAgo: number) {
   const db = new DatabaseSync(dbPath)
@@ -91,87 +113,64 @@ test("two people typing at the same time both keep their text", async () => {
   assert.equal(alice.text.toString(), bob.text.toString())
 })
 
-test("a view-only link sees live changes but cannot make any", async () => {
-  const { editId, viewId } = await newRoom()
-  const editor = await connectSynced(viewId, editId)
-  const viewer = await connectSynced(viewId, viewId)
+test("on a read-only page visitors see live changes but only the owner can make any", async () => {
+  const { editId, viewId, ownerToken } = await newReadOnlyRoom()
+  const owner = await connectSynced(viewId, `${editId}  ${ownerToken}`)
+  const reader = await connectSynced(viewId, editId)
+  const cheat = await connectSynced(viewId, `${editId}  wrong-token`)
+  assert.equal(reader.provider.authorizedScope, "readonly")
 
-  viewer.text.insert(0, "hacked")
-  editor.text.insert(0, "\tconst a = 1  \n\n")
+  reader.text.insert(0, "hacked")
+  cheat.text.insert(0, "hacked")
+  owner.text.insert(0, "\tconst a = 1  \n\n")
 
-  await until(() => viewer.text.toString().includes("const a"), "the viewer to see the edit")
+  await until(() => reader.text.toString().includes("const a"), "the reader to see the edit")
   const later = await connectSynced(viewId, editId)
   assert.equal(later.text.toString(), "\tconst a = 1  \n\n")
-  assert.equal(editor.text.toString(), "\tconst a = 1  \n\n")
+  assert.equal(owner.text.toString(), "\tconst a = 1  \n\n")
 })
 
-test("the view-only link never reveals the edit link", async () => {
+test("only the owner can switch read-only, and it applies to people already there", async () => {
   const { editId, viewId } = await newRoom()
-  const body = await (await fetch(`http://${origin()}/api/rooms/${viewId}`)).text()
-  assert.deepEqual(JSON.parse(body), { viewId, canEdit: false })
-  assert.ok(!body.includes(editId))
+  const { ownerToken } = await (await openPage(editId)).json()
+  const guest = await connectSynced(viewId, editId)
+  assert.equal((await putReadOnly(editId, true)).status, 403)
+  assert.equal((await putReadOnly(editId, true, "wrong")).status, 403)
+  assert.equal((await openPage(editId).then((response) => response.json())).isReadOnly, undefined)
+
+  assert.equal((await putReadOnly(editId, true, ownerToken)).status, 200)
+  assert.equal((await openPage(editId).then((response) => response.json())).isReadOnly, true)
+  await until(() => !guest.provider.isAuthenticated, "the guest to be reconnected")
+  guest.text.insert(0, "too late")
+  const reader = await connectSynced(viewId, editId)
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.equal(reader.text.toString(), "")
+
+  await putReadOnly(editId, false, ownerToken)
+  assert.equal((await connectSynced(viewId, editId)).provider.authorizedScope, "read-write")
 })
 
-test("a custom link opens the same code for editing", async () => {
-  const { editId, viewId } = await newRoom()
-  assert.equal(await setCustomLink(editId, "my-class"), 204)
-
-  const room = await (await fetch(`http://${origin()}/api/rooms/My-Class`)).json()
-  assert.deepEqual(room, { viewId, canEdit: true })
-  const original = await connectSynced(viewId, editId)
-  const custom = await connectSynced(viewId, "My-Class")
-  custom.text.insert(0, "typed through the custom link")
-  await until(() => original.text.length > 0, "the edit to arrive")
-
-  assert.equal(await setCustomLink(editId, "new-name"), 204)
-  assert.equal(await roomStatus("my-class"), 404)
-})
-
-test("viewers never learn the custom link, and only the original link can change it", async () => {
-  const { editId, viewId } = await newRoom()
-  await setCustomLink(editId, "secret-name")
-
-  assert.ok(!(await (await fetch(`http://${origin()}/api/rooms/${viewId}`)).text()).includes("secret-name"))
-  assert.equal(await setCustomLink(viewId, "taken-over"), 404)
-  assert.equal(await setCustomLink("secret-name", "taken-over"), 404)
-  assert.equal(await setCustomLink(editId, "secret-name"), 204)
-})
-
-test("a custom link must be valid and not already in use", async () => {
-  const [mine, other] = [await newRoom(), await newRoom()]
-  await setCustomLink(other.editId, "in-use")
-  assert.equal(await setCustomLink(mine.editId, "in-use"), 409)
-  for (const name of ["abc", "-abcd", "Has-Capitals", "a".repeat(41), "sp%20ace", "dots.dots"]) {
-    assert.equal(await setCustomLink(mine.editId, name), 400, name)
-  }
-})
-
-test("a custom link can't take over an existing link, including the page's own view-only link", async () => {
-  const mine = await newRoom()
-  const db = new DatabaseSync(dbPath)
-  db.prepare("INSERT INTO rooms (view_id, edit_id, used_at) VALUES ('other-view', 'other-edit', ?)").run(Date.now())
-  db.close()
-
-  assert.equal(await setCustomLink(mine.editId, "other-view"), 409)
-  assert.equal(await setCustomLink(mine.editId, "other-edit"), 409)
-  assert.equal(await setCustomLink("other-edit", "other-view"), 409)
+test("the document's name is not a link", async () => {
+  const { viewId } = await newRoom()
+  assert.equal((await openPage(viewId)).status, 404)
+  let refused = false
+  connect(viewId, viewId).provider.on("authenticationFailed", () => (refused = true))
+  await until(() => refused, "the connection to be refused")
 })
 
 test("opening an unused name creates a page, and opening it again shows the same code", async () => {
   const first = await (await openPage("Fresh-Name")).json()
-  assert.equal(first.canEdit, true)
   const writer = await connectSynced(first.viewId, "Fresh-Name")
   writer.text.insert(0, "kept")
 
-  assert.deepEqual(await (await openPage("fresh-name")).json(), first)
+  assert.deepEqual(await (await openPage("fresh-name")).json(), { viewId: first.viewId })
   const reader = await connectSynced(first.viewId, "fresh-name")
   await until(() => reader.text.toString() === "kept", "the code")
 })
 
 test("opening an existing link never creates or changes a page", async () => {
   const { editId, viewId } = await newRoom()
-  assert.equal((await (await openPage(editId)).json()).isOriginalLink, true)
-  assert.deepEqual(await (await openPage(viewId)).json(), { viewId, canEdit: false })
+  assert.equal((await (await openPage(editId)).json()).viewId, viewId)
 })
 
 test("invalid names, expired random links and crawlers create nothing", async () => {
@@ -182,7 +181,7 @@ test("invalid names, expired random links and crawlers create nothing", async ()
   assert.equal(await roomStatus("only-looked-at"), 404)
 })
 
-test("databases made before custom links keep their code", async () => {
+test("databases made by earlier versions keep their code", async () => {
   const oldPath = join(folder, "old.db")
   const db = new DatabaseSync(oldPath)
   db.exec("CREATE TABLE rooms (view_id TEXT PRIMARY KEY, edit_id TEXT NOT NULL UNIQUE, state BLOB, used_at INTEGER NOT NULL) STRICT")
@@ -292,6 +291,101 @@ test("a page over 5 MB stops accepting edits but stays readable", async () => {
   reader.text.insert(0, "more")
   await new Promise((resolve) => setTimeout(resolve, 200))
 
-  const later = await connectSynced(viewId, viewId)
+  const later = await connectSynced(viewId, editId)
   assert.equal(later.text.length, 3 * chunk.length)
+})
+
+test("a private page is closed to everyone until the PIN is entered", async () => {
+  const { editId, viewId, ownerToken } = await newPrivateRoom()
+  const response = await openPage(editId)
+  assert.equal(response.status, 401)
+  assert.deepEqual(await response.json(), { viewId })
+  // Read-only pages ask for the PIN too, and so does the owner's browser.
+  await putReadOnly(editId, true, ownerToken)
+  for (const token of [editId, `${editId}  ${ownerToken}`]) {
+    let refused = false
+    connect(viewId, token).provider.on("authenticationFailed", () => (refused = true))
+    await until(() => refused, "the connection to be refused")
+  }
+
+  const { pass } = await (await putPin("unlock", editId, "1234")).json()
+  assert.equal((await openPage(editId, { "x-pass": pass })).status, 200)
+  await connectSynced(viewId, `${editId} ${pass}`)
+})
+
+test("a reader with the PIN still can't edit a read-only page", async () => {
+  const { editId, viewId, pass, ownerToken } = await newPrivateRoom()
+  await putReadOnly(editId, true, ownerToken)
+  const viewer = await connectSynced(viewId, `${editId} ${pass}`)
+  const editor = await connectSynced(viewId, `${editId} ${pass} ${ownerToken}`)
+  viewer.text.insert(0, "nope")
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.equal(editor.text.toString(), "")
+})
+
+test("three wrong PINs block that visitor for 30 minutes, but not others", async () => {
+  process.env.CLIENT_IP_HEADER = "X-Test-Ip"
+  mock.timers.enable({ apis: ["Date"], now: Date.now() })
+  try {
+    const { editId } = await newPrivateRoom()
+    const guess = async (pin: string, ip: string) => {
+      const response = await putPin("unlock", editId, pin, { "x-test-ip": ip })
+      return [response.status, await response.json()]
+    }
+    assert.deepEqual(await guess("0000", "1.1.1.1"), [403, { triesLeft: 2 }])
+    assert.deepEqual(await guess("0001", "1.1.1.1"), [403, { triesLeft: 1 }])
+    assert.deepEqual(await guess("0002", "1.1.1.1"), [429, { minutes: 30 }])
+    assert.equal((await guess("1234", "1.1.1.1"))[0], 429, "even the right PIN is refused while blocked")
+    assert.equal((await guess("1234", "2.2.2.2"))[0], 200)
+
+    mock.timers.tick(29 * 60 * 1000)
+    assert.deepEqual(await guess("1234", "1.1.1.1"), [429, { minutes: 1 }])
+    mock.timers.tick(60 * 1000)
+    assert.equal((await guess("1234", "1.1.1.1"))[0], 200)
+  } finally {
+    mock.timers.reset()
+    delete process.env.CLIENT_IP_HEADER
+  }
+})
+
+test("guessing in parallel or from many addresses doesn't get round the limits", async () => {
+  process.env.CLIENT_IP_HEADER = "X-Test-Ip"
+  try {
+    const { editId } = await newPrivateRoom()
+    const guess = async (ip: string) => (await putPin("unlock", editId, "0000", { "x-test-ip": ip })).status
+    const parallel = await Promise.all(Array.from({ length: 10 }, () => guess("1.1.1.1")))
+    assert.equal(parallel.filter((status) => status === 403).length <= 2, true)
+
+    await Promise.all(Array.from({ length: 27 }, (_, i) => guess(`2.2.2.${i}`)))
+    assert.equal(await guess("3.3.3.3"), 429)
+  } finally {
+    delete process.env.CLIENT_IP_HEADER
+  }
+})
+
+test("only the browser that created the page can set, reset or remove the PIN", async () => {
+  const { editId, viewId, ownerToken, pass } = await newPrivateRoom()
+  const reopened = await (await openPage(editId, { "x-pass": pass })).json()
+  assert.equal(reopened.ownerToken, undefined, "the token is given out once")
+  assert.equal((await putPin("pin", editId, "9999")).status, 403)
+  assert.equal((await putPin("pin", editId, "9999", { "x-owner-token": "wrong" })).status, 403)
+  assert.equal((await putPin("pin", editId, "12a4", { "x-owner-token": ownerToken })).status, 400)
+
+  assert.equal((await putPin("pin", editId, "5678", { "x-owner-token": ownerToken })).status, 200)
+  assert.equal((await openPage(editId, { "x-pass": pass })).status, 401, "the old PIN's pass stops working")
+  assert.equal((await putPin("pin", editId, "", { "x-owner-token": ownerToken })).status, 200)
+  assert.equal((await openPage(editId)).status, 200)
+})
+
+test("setting a PIN cuts off people who already have the page open", async () => {
+  const { editId, viewId } = await newRoom()
+  const { ownerToken } = await (await openPage(editId)).json()
+  const guest = await connectSynced(viewId, editId)
+
+  const { pass } = await (await putPin("pin", editId, "1234", { "x-owner-token": ownerToken })).json()
+  await until(() => !guest.provider.isAuthenticated, "the guest to be cut off")
+  guest.text.insert(0, "still here?")
+  const owner = await connectSynced(viewId, `${editId} ${pass}`)
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.equal(owner.text.toString(), "")
 })
