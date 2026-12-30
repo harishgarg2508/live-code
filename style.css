@@ -1,0 +1,154 @@
+:root {
+  --bar: #21252b;
+  --editor: #282c34;
+  --line: #3b4048;
+  --text: #d7dae0;
+  --muted: #9da5b4;
+  --accent: #e5c07b;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  margin: 0;
+  background: var(--editor);
+  color: var(--text);
+  font: 14px/1.4 system-ui, sans-serif;
+}
+
+#toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 8px 12px;
+  background: var(--bar);
+  border-bottom: 1px solid var(--line);
+}
+
+#toolbar h1 {
+  margin: 0;
+  font-size: 15px;
+}
+
+#status,
+#people {
+  color: var(--muted);
+}
+
+#people {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.person {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+#view-only {
+  padding: 2px 8px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  color: var(--accent);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+button,
+select,
+a {
+  min-height: 32px;
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--editor);
+  color: var(--text);
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+button:hover,
+a:hover,
+select:hover:enabled {
+  border-color: var(--muted);
+}
+
+select {
+  max-width: 150px;
+}
+
+select:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--bar);
+  font-weight: 600;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+#editor {
+  flex: 1;
+  min-height: 0;
+}
+
+.cm-editor {
+  height: 100%;
+  font-size: 14px;
+}
+
+.cm-editor.cm-focused {
+  outline: none;
+}
+
+.cm-editor .cm-ySelectionInfo {
+  padding: 1px 4px;
+  border-radius: 3px;
+  color: var(--bar);
+  font-family: system-ui, sans-serif;
+  font-size: 11px;
+}
+
+/* There is no room above the first line, so its name sits below the cursor. */
+.cm-editor .cm-line:first-child .cm-ySelectionInfo {
+  top: 1.5em;
+}
+
+#problem {
+  margin: auto;
+  padding: 24px;
+  text-align: center;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}

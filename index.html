@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- The address is the key to the code, so keep it out of search engines and other sites' logs. -->
+    <meta name="robots" content="noindex" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="dark" />
+    <title>Live Code</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%2321252b'/><rect x='5' y='3' width='2' height='10' fill='%23e5c07b'/><rect x='9' y='3' width='2' height='10' fill='%2361afef'/></svg>" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header id="toolbar" hidden>
+      <h1>Live Code</h1>
+      <span id="status" role="status">Connecting…</span>
+      <span id="people"></span>
+      <span id="view-only" hidden>View only</span>
+
+      <div class="actions">
+        <label>
+          <span class="visually-hidden">Language</span>
+          <select id="language"></select>
+        </label>
+        <button id="copy-code">Copy code</button>
+        <button id="copy-view-link">Copy view-only link</button>
+        <button id="copy-link" class="primary">Copy edit link</button>
+        <a href="/" target="_blank">New</a>
+      </div>
+    </header>
+    <main id="editor"></main>
+    <main id="problem" hidden>
+      <h1 id="problem-title"></h1>
+      <p id="problem-detail"></p>
+      <a href="/">Start a new one</a>
+    </main>
+    <script type="module" src="/main.ts"></script>
+  </body>
+</html>
