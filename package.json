@@ -11,7 +11,7 @@
     "start": "node server.ts",
     "dev": "vite build --watch & node --watch server.ts",
     "typecheck": "tsc",
-    "test": "node --test server.test.ts"
+    "test": "node --test --test-timeout=15000 server.test.ts"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",

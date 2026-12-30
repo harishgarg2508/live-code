@@ -57,6 +57,10 @@ body {
   border-radius: 50%;
 }
 
+#too-long {
+  color: #ff8b94;
+}
+
 #view-only {
   padding: 2px 8px;
   border: 1px solid var(--accent);
@@ -137,6 +141,53 @@ select:disabled {
 /* There is no room above the first line, so its name sits below the cursor. */
 .cm-editor .cm-line:first-child .cm-ySelectionInfo {
   top: 1.5em;
+}
+
+dialog {
+  width: min(440px, calc(100vw - 32px));
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bar);
+  color: var(--text);
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+
+dialog h2 {
+  margin: 0 0 12px;
+  font-size: 16px;
+}
+
+dialog .actions {
+  justify-content: flex-end;
+}
+
+.address {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  color: var(--muted);
+}
+
+.address input {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 5px 10px;
+  border: 1px solid var(--muted);
+  border-radius: 4px;
+  background: var(--editor);
+  color: var(--text);
+  font: inherit;
+}
+
+#custom-link-result {
+  min-height: 1.4em;
+  overflow-wrap: anywhere;
 }
 
 #problem {

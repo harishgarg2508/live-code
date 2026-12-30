@@ -2,12 +2,15 @@ import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { after, before, test } from "node:test"
+import { DatabaseSync } from "node:sqlite"
+import { after, before, mock, test } from "node:test"
 import { HocuspocusProvider } from "@hocuspocus/provider"
 import type { Server } from "@hocuspocus/server"
 import { createServer } from "./server.ts"
 
 const TIMEOUT_MS = 5000
+const HOUR_MS = 60 * 60 * 1000
+const DAY_MS = 24 * HOUR_MS
 const folder = mkdtempSync(join(tmpdir(), "live-code-"))
 const dbPath = join(folder, "test.db")
 const open: HocuspocusProvider[] = []
@@ -19,6 +22,22 @@ async function start() {
   server = createServer(dbPath)
   server.configuration.port = 0 // any free port
   await server.listen()
+}
+
+async function restart() {
+  await server.destroy()
+  await start()
+}
+
+const roomStatus = async (id: string) => (await fetch(`http://${origin()}/api/rooms/${id}`)).status
+
+const setCustomLink = async (editId: string, name: string) =>
+  (await fetch(`http://${origin()}/api/rooms/${editId}/custom-link/${name}`, { method: "PUT" })).status
+
+function setLastUsed(viewId: string, daysAgo: number) {
+  const db = new DatabaseSync(dbPath)
+  db.prepare("UPDATE rooms SET used_at = ? WHERE view_id = ?").run(Date.now() - daysAgo * DAY_MS, viewId)
+  db.close()
 }
 
 async function newRoom() {
@@ -90,6 +109,65 @@ test("the view-only link never reveals the edit link", async () => {
   assert.ok(!body.includes(editId))
 })
 
+test("a custom link opens the same code for editing", async () => {
+  const { editId, viewId } = await newRoom()
+  assert.equal(await setCustomLink(editId, "my-class"), 204)
+
+  const room = await (await fetch(`http://${origin()}/api/rooms/My-Class`)).json()
+  assert.deepEqual(room, { viewId, canEdit: true })
+  const original = await connectSynced(viewId, editId)
+  const custom = await connectSynced(viewId, "My-Class")
+  custom.text.insert(0, "typed through the custom link")
+  await until(() => original.text.length > 0, "the edit to arrive")
+
+  assert.equal(await setCustomLink(editId, "new-name"), 204)
+  assert.equal(await roomStatus("my-class"), 404)
+})
+
+test("viewers never learn the custom link, and only the original link can change it", async () => {
+  const { editId, viewId } = await newRoom()
+  await setCustomLink(editId, "secret-name")
+
+  assert.ok(!(await (await fetch(`http://${origin()}/api/rooms/${viewId}`)).text()).includes("secret-name"))
+  assert.equal(await setCustomLink(viewId, "taken-over"), 404)
+  assert.equal(await setCustomLink("secret-name", "taken-over"), 404)
+  assert.equal(await setCustomLink(editId, "secret-name"), 204)
+})
+
+test("a custom link must be valid and not already in use", async () => {
+  const [mine, other] = [await newRoom(), await newRoom()]
+  await setCustomLink(other.editId, "in-use")
+  assert.equal(await setCustomLink(mine.editId, "in-use"), 409)
+  for (const name of ["abc", "-abcd", "Has-Capitals", "a".repeat(41), "sp%20ace", "dots.dots"]) {
+    assert.equal(await setCustomLink(mine.editId, name), 400, name)
+  }
+})
+
+test("a custom link can't take over an existing link, including the page's own view-only link", async () => {
+  const mine = await newRoom()
+  const db = new DatabaseSync(dbPath)
+  db.prepare("INSERT INTO rooms (view_id, edit_id, used_at) VALUES ('other-view', 'other-edit', ?)").run(Date.now())
+  db.close()
+
+  assert.equal(await setCustomLink(mine.editId, "other-view"), 409)
+  assert.equal(await setCustomLink(mine.editId, "other-edit"), 409)
+  assert.equal(await setCustomLink("other-edit", "other-view"), 409)
+})
+
+test("databases made before custom links keep their code", async () => {
+  const oldPath = join(folder, "old.db")
+  const db = new DatabaseSync(oldPath)
+  db.exec("CREATE TABLE rooms (view_id TEXT PRIMARY KEY, edit_id TEXT NOT NULL UNIQUE, state BLOB, used_at INTEGER NOT NULL) STRICT")
+  db.prepare("INSERT INTO rooms VALUES ('view', 'edit', NULL, ?)").run(Date.now())
+  db.close()
+
+  await createServer(oldPath).destroy()
+
+  const upgraded = new DatabaseSync(oldPath)
+  assert.equal(upgraded.prepare("SELECT edit_id, custom_id FROM rooms").get()?.edit_id, "edit")
+  upgraded.close()
+})
+
 test("unknown links are refused", async () => {
   const { viewId } = await newRoom()
   assert.equal((await fetch(`http://${origin()}/api/rooms/nope`)).status, 404)
@@ -118,8 +196,71 @@ test("code survives a server restart", async () => {
   await until(() => !provider.hasUnsyncedChanges, "the server to have the text")
   provider.destroy()
 
-  await server.destroy()
-  await start()
+  await restart()
 
   assert.equal((await connectSynced(viewId, editId)).text.toString(), "still here")
+})
+
+test("code is deleted 7 days after it was last opened", async () => {
+  const [old, recent] = [await newRoom(), await newRoom()]
+  setLastUsed(old.viewId, 7.1)
+  setLastUsed(recent.viewId, 6.9)
+
+  await restart()
+
+  assert.equal(await roomStatus(old.editId), 404)
+  assert.equal(await roomStatus(recent.editId), 200)
+})
+
+test("the hourly clean-up spares code that someone still has open", async () => {
+  // Each server must start and stop under the same clock, or its timer is never cancelled.
+  await server.destroy()
+  mock.timers.enable({ apis: ["setInterval"] })
+  await start()
+  try {
+    const [closed, inUse] = [await newRoom(), await newRoom()]
+    await connectSynced(inUse.viewId, inUse.editId)
+    setLastUsed(closed.viewId, 8)
+    setLastUsed(inUse.viewId, 8)
+
+    mock.timers.tick(HOUR_MS)
+
+    assert.equal(await roomStatus(closed.editId), 404)
+    assert.equal(await roomStatus(inUse.editId), 200)
+  } finally {
+    await server.destroy()
+    mock.timers.reset()
+    await start()
+  }
+})
+
+test("one visitor can start 30 pages an hour, without affecting others", async () => {
+  process.env.CLIENT_IP_HEADER = "X-Test-Ip"
+  try {
+    await restart()
+    const create = async (ip: string) =>
+      (await fetch(`http://${origin()}/`, { redirect: "manual", headers: { "x-test-ip": ip } })).status
+    for (let i = 0; i < 30; i++) assert.equal(await create("1.1.1.1"), 302)
+    assert.equal(await create("1.1.1.1"), 429)
+    assert.equal(await create("2.2.2.2"), 302)
+  } finally {
+    delete process.env.CLIENT_IP_HEADER
+  }
+})
+
+test("a page over 5 MB stops accepting edits but stays readable", async () => {
+  await restart()
+  const { editId, viewId } = await newRoom()
+  const writer = await connectSynced(viewId, editId)
+  const chunk = "x".repeat(2 * 1024 * 1024)
+  for (let i = 0; i < 3; i++) writer.text.insert(0, chunk)
+  const reader = await connectSynced(viewId, editId)
+  await until(() => reader.text.length === 3 * chunk.length, "the large text")
+
+  writer.text.insert(0, "more")
+  reader.text.insert(0, "more")
+  await new Promise((resolve) => setTimeout(resolve, 200))
+
+  const later = await connectSynced(viewId, viewId)
+  assert.equal(later.text.length, 3 * chunk.length)
 })

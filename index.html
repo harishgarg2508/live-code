@@ -17,6 +17,7 @@
       <span id="status" role="status">Connecting…</span>
       <span id="people"></span>
       <span id="view-only" hidden>View only</span>
+      <span id="too-long" role="alert" hidden>Too long: 500,000 characters is the limit</span>
 
       <div class="actions">
         <label>
@@ -24,12 +25,41 @@
           <select id="language"></select>
         </label>
         <button id="copy-code">Copy code</button>
+        <button id="download">Download</button>
+        <button id="custom-link" hidden>Custom link</button>
         <button id="copy-view-link">Copy view-only link</button>
         <button id="copy-link" class="primary">Copy edit link</button>
         <a href="/" target="_blank">New</a>
       </div>
     </header>
     <main id="editor"></main>
+    <dialog id="custom-link-dialog" aria-labelledby="custom-link-title">
+      <form id="custom-link-form">
+        <h2 id="custom-link-title">Custom link</h2>
+        <label for="custom-link-name">Choose a name for your edit link</label>
+        <div class="address">
+          <span id="custom-link-prefix"></span>
+          <input
+            id="custom-link-name"
+            required
+            minlength="4"
+            maxlength="40"
+            pattern="[a-zA-Z0-9][a-zA-Z0-9\-]*"
+            title="Letters, numbers and dashes, starting with a letter or number"
+            placeholder="my-class"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+          />
+        </div>
+        <p>Anyone who guesses the name can read and change this code. Don't use it for anything private.</p>
+        <p id="custom-link-result" role="status"></p>
+        <div class="actions">
+          <button type="button" id="custom-link-close">Close</button>
+          <button class="primary">Save link</button>
+        </div>
+      </form>
+    </dialog>
     <main id="problem" hidden>
       <h1 id="problem-title"></h1>
       <p id="problem-detail"></p>
