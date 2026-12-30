@@ -5,6 +5,7 @@ Share code and edit it together in real time. Opening the site creates a new pag
 - **Edit link:** anyone who has it can change the code
 - **Custom link:** a name you choose, like `/my-class`, that also allows editing. Anyone can guess it, so keep private
   code on the random link. Only the original link can change the name, and the name is freed when the code expires
+- **Any address works:** opening `/any-name` shows the code there, or starts a new page if nobody has used that name
 - **View-only link:** sees every change live but cannot edit; the server enforces this
 - **Download:** saves the code as a file, with the ending for its language
 

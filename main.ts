@@ -29,7 +29,11 @@ function showProblem(title: string, detail: string) {
   $("editor").hidden = true
 }
 
-const showMissing = () => showProblem("This link doesn't work", "Check that you copied the whole address. Code is deleted 7 days after it was last opened.")
+const showMissing = () =>
+  showProblem(
+    "This link doesn't work",
+    "Check that you copied the whole address. Code is deleted 7 days after it was last opened. To choose your own address, use 4 to 40 letters, numbers and dashes.",
+  )
 
 function onCopy(id: string, getText: () => string) {
   const button = $<HTMLButtonElement>(id)
@@ -106,6 +110,15 @@ function openEditor(linkId: string, { viewId, canEdit, isOriginalLink, customLin
     onStatus: ({ status }) => ($("status").textContent = STATUS_TEXT[status]),
     onAuthenticationFailed: showMissing,
   })
+  const socket = provider.configuration.websocketProvider
+  // A dead connection can look open for 40 seconds, so check it as soon as the browser notices a network change.
+  const reconnectNow = () => {
+    // Announce the close ourselves: a real close() waits for an answer that a dead connection never gets.
+    socket.webSocket?.dispatchEvent(new CloseEvent("close", { reason: "network changed" }))
+    socket.connect()
+  }
+  addEventListener("offline", reconnectNow)
+  addEventListener("online", reconnectNow)
   const awareness = provider.awareness!
   const code = provider.document.getText("code")
   const settings = provider.document.getMap<string>("settings")
@@ -121,7 +134,13 @@ function openEditor(linkId: string, { viewId, canEdit, isOriginalLink, customLin
       oneDark,
       language.of([]),
       EditorState.readOnly.of(!canEdit),
-      placeholder(canEdit ? "Type or paste code. It is deleted 7 days after it was last opened." : "Nothing here yet."),
+      placeholder(
+        !canEdit
+          ? "Nothing here yet."
+          : isOriginalLink
+            ? "Type or paste code. It is deleted 7 days after it was last opened."
+            : "Type or paste code. Anyone who types this address can read and change it. It is deleted 7 days after it was last opened.",
+      ),
       // Only this person's own input is blocked: refusing other people's edits would put the editor out of sync.
       EditorState.changeFilter.of((change) => {
         const isTooLong = change.isUserEvent("input") && change.newDoc.length > MAX_CODE_LENGTH
@@ -178,11 +197,14 @@ function openEditor(linkId: string, { viewId, canEdit, isOriginalLink, customLin
   })
 }
 
-const linkId = location.pathname.slice(1)
+const linkId = location.pathname.slice(1).replace(/\/$/, "")
 try {
-  const response = await fetch(`/api/rooms/${linkId}`)
+  // Opens the page, or creates it if this is a new custom name.
+  const response = await fetch(`/api/rooms/${linkId}`, { method: "POST" })
   if (response.ok) {
     openEditor(linkId, await response.json())
+  } else if (response.status === 429) {
+    showProblem("Too many new pages", "You have started a lot of pages in the last hour. Please try again later.")
   } else {
     showMissing()
   }

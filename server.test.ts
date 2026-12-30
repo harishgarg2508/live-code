@@ -31,6 +31,9 @@ async function restart() {
 
 const roomStatus = async (id: string) => (await fetch(`http://${origin()}/api/rooms/${id}`)).status
 
+const openPage = (name: string, headers = {}) =>
+  fetch(`http://${origin()}/api/rooms/${name}`, { method: "POST", headers })
+
 const setCustomLink = async (editId: string, name: string) =>
   (await fetch(`http://${origin()}/api/rooms/${editId}/custom-link/${name}`, { method: "PUT" })).status
 
@@ -154,6 +157,31 @@ test("a custom link can't take over an existing link, including the page's own v
   assert.equal(await setCustomLink("other-edit", "other-view"), 409)
 })
 
+test("opening an unused name creates a page, and opening it again shows the same code", async () => {
+  const first = await (await openPage("Fresh-Name")).json()
+  assert.equal(first.canEdit, true)
+  const writer = await connectSynced(first.viewId, "Fresh-Name")
+  writer.text.insert(0, "kept")
+
+  assert.deepEqual(await (await openPage("fresh-name")).json(), first)
+  const reader = await connectSynced(first.viewId, "fresh-name")
+  await until(() => reader.text.toString() === "kept", "the code")
+})
+
+test("opening an existing link never creates or changes a page", async () => {
+  const { editId, viewId } = await newRoom()
+  assert.equal((await (await openPage(editId)).json()).isOriginalLink, true)
+  assert.deepEqual(await (await openPage(viewId)).json(), { viewId, canEdit: false })
+})
+
+test("invalid names, expired random links and crawlers create nothing", async () => {
+  for (const name of ["abc", "my%20class", "caf%C3%A9", "a".repeat(41), "3s9iOdl9BNVv"]) {
+    assert.equal((await openPage(name)).status, 404, name)
+  }
+  assert.equal(await roomStatus("only-looked-at"), 404)
+  assert.equal(await roomStatus("only-looked-at"), 404)
+})
+
 test("databases made before custom links keep their code", async () => {
   const oldPath = join(folder, "old.db")
   const db = new DatabaseSync(oldPath)
@@ -243,6 +271,9 @@ test("one visitor can start 30 pages an hour, without affecting others", async (
     for (let i = 0; i < 30; i++) assert.equal(await create("1.1.1.1"), 302)
     assert.equal(await create("1.1.1.1"), 429)
     assert.equal(await create("2.2.2.2"), 302)
+    assert.equal((await openPage("one-too-many", { "x-test-ip": "1.1.1.1" })).status, 429)
+    assert.equal((await openPage("one-too-many", { "x-test-ip": "2.2.2.2" })).status, 200)
+    assert.equal((await openPage("one-too-many", { "x-test-ip": "1.1.1.1" })).status, 200)
   } finally {
     delete process.env.CLIENT_IP_HEADER
   }

@@ -12,9 +12,11 @@ const MAX_NEW_ROOMS_PER_HOUR = 30
 const MAX_ROOM_BYTES = 5 * 1024 * 1024
 const MAX_NAME_LENGTH = 40
 const HEX_COLOR = /^#[0-9a-f]{6}$/i
-const ROOM_API = /^\/api\/rooms\/([\w-]+)$/
+const ROOM_API = /^\/api\/rooms\/([^/]+)$/
 const CUSTOM_LINK_API = /^\/api\/rooms\/([\w-]+)\/custom-link\/([^/]+)$/
 const CUSTOM_LINK = /^[a-z0-9][a-z0-9-]{3,39}$/
+// An expired or mistyped random link should say so instead of opening a blank page under that name.
+const LOOKS_RANDOM = /^(?=.*[A-Z])[\w-]{12}$/
 
 interface Room {
   view_id: string
@@ -47,7 +49,7 @@ export function createServer(dbPath: string): Server {
   const columns = db.prepare("PRAGMA table_info(rooms)").all()
   if (!columns.some(({ name }) => name === "custom_id")) db.exec("ALTER TABLE rooms ADD COLUMN custom_id TEXT")
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS rooms_custom_id ON rooms (custom_id)")
-  const insertRoom = db.prepare("INSERT INTO rooms (view_id, edit_id, used_at) VALUES (?, ?, ?)")
+  const insertRoom = db.prepare("INSERT INTO rooms (view_id, edit_id, custom_id, used_at) VALUES (?, ?, ?, ?)")
   const findByLink = db.prepare(
     "SELECT * FROM rooms WHERE view_id = ?1 OR edit_id = ?1 OR custom_id = lower(?1)",
   )
@@ -66,6 +68,17 @@ export function createServer(dbPath: string): Server {
     newRoomsByVisitor.clear()
     for (const viewId of server.hocuspocus.documents.keys()) markUsed.run(Date.now(), viewId)
     deleteUnusedSince.run(Date.now() - EXPIRY_MS)
+  }
+
+  /** Returns the new edit ID, or undefined if this visitor has started too many pages. */
+  function createRoom(request: IncomingMessage, customId: string | null): string | undefined {
+    const visitor = visitorAddress(request)
+    const created = newRoomsByVisitor.get(visitor) ?? 0
+    if (created >= MAX_NEW_ROOMS_PER_HOUR) return undefined
+    newRoomsByVisitor.set(visitor, created + 1)
+    const editId = newId()
+    insertRoom.run(newId(), editId, customId, Date.now())
+    return editId
   }
 
   /** Returns the HTTP status. Only the original edit link may do this, so someone who guesses a name can't take it over. */
@@ -92,19 +105,20 @@ export function createServer(dbPath: string): Server {
       const customLink = path.match(CUSTOM_LINK_API)
 
       if (path === "/" && request.method === "GET") {
-        const visitor = visitorAddress(request)
-        const created = newRoomsByVisitor.get(visitor) ?? 0
-        if (created >= MAX_NEW_ROOMS_PER_HOUR) {
+        const editId = createRoom(request, null)
+        if (editId) {
+          response.writeHead(302, { Location: `/${editId}`, "Cache-Control": "no-store" }).end()
+        } else {
           response
             .writeHead(429, { "Content-Type": "text/plain", "Retry-After": HOUR_MS / 1000 })
             .end("You have started a lot of pages in the last hour. Please try again later.")
-        } else {
-          newRoomsByVisitor.set(visitor, created + 1)
-          const editId = newId()
-          insertRoom.run(newId(), editId, Date.now())
-          response.writeHead(302, { Location: `/${editId}`, "Cache-Control": "no-store" }).end()
         }
       } else if (linkId) {
+        const name = linkId.toLowerCase()
+        // POST opens the page or creates it, so link previews and crawlers, which only GET, create nothing.
+        const isNew =
+          request.method === "POST" && !findByLink.get(linkId) && CUSTOM_LINK.test(name) && !LOOKS_RANDOM.test(linkId)
+        const isRefused = isNew && !createRoom(request, name)
         const room = findByLink.get(linkId) as Room | undefined
         const body = room && {
           viewId: room.view_id,
@@ -113,7 +127,7 @@ export function createServer(dbPath: string): Server {
           ...(linkId === room.edit_id && { isOriginalLink: true, customLink: room.custom_id }),
         }
         response
-          .writeHead(body ? 200 : 404, { "Content-Type": "application/json", "Cache-Control": "no-store" })
+          .writeHead(body ? 200 : isRefused ? 429 : 404, { "Content-Type": "application/json", "Cache-Control": "no-store" })
           .end(JSON.stringify(body ?? { error: "Not found" }))
       } else if (customLink && request.method === "PUT") {
         response.writeHead(setCustomLink(customLink[1], customLink[2])).end()

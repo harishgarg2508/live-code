@@ -203,3 +203,9 @@ dialog .actions {
   overflow: hidden;
   clip-path: inset(50%);
 }
+
+/* The hint includes a privacy warning, so it must not run off a narrow screen. */
+.cm-editor .cm-placeholder {
+  max-width: calc(100vw - 60px);
+  white-space: normal;
+}
